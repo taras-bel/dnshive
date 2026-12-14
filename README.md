@@ -13,7 +13,8 @@ precise, reversible record operations — no LDAP authentication required.
   (`_ldap._tcp.dc._msdcs`, `_kerberos._tcp.dc._msdcs`,
   `_ldap._tcp.pdc._msdcs`, `_gc._tcp`), resolves A/AAAA addresses, dedupes by
   host/port, and can query a chosen DNS server with `--nameserver` (the system
-  resolver otherwise). `--json` for automation.
+  resolver otherwise), force TCP with `--tcp` for networks that block UDP/53,
+  and emit `--json` for automation.
 - **DUZDU** (`dns duzdu`): `check`, `get`, `add`, `delete`, `replace` against a
   zone that allows unauthenticated dynamic updates.
   - Record types: A, AAAA, CNAME, MX, TXT, NS, PTR, SRV.
@@ -32,7 +33,7 @@ precise, reversible record operations — no LDAP authentication required.
 ## Usage
 
 ```
-dnshive dns find-dcs --domain corp.local [--nameserver 10.0.0.10] [--json]
+dnshive dns find-dcs --domain corp.local [--nameserver 10.0.0.10] [--tcp] [--json]
 
 dnshive dns duzdu check   --server 10.0.0.10 --zone corp.local
 dnshive dns duzdu get     --server 10.0.0.10 --zone corp.local --name ws01 --type A

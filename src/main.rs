@@ -48,6 +48,9 @@ enum DnsCmd {
         /// DNS server to query (default: system resolver)
         #[arg(long)]
         nameserver: Option<String>,
+        /// Force TCP for SRV/A queries (networks that block UDP/53)
+        #[arg(long)]
+        tcp: bool,
         /// JSON output
         #[arg(long)]
         json: bool,
@@ -169,10 +172,14 @@ enum DuzduCmd {
 }
 
 fn fqdn(name: &str, zone: &str) -> String {
-    if name.to_lowercase().ends_with(&format!(".{}", zone.to_lowercase())) {
-        name.to_string()
+    let n = name.trim_end_matches('.');
+    let z = zone.trim_end_matches('.');
+    if n.eq_ignore_ascii_case(z)
+        || n.to_lowercase().ends_with(&format!(".{}", z.to_lowercase()))
+    {
+        n.to_string()
     } else {
-        format!("{}.{}", name, zone)
+        format!("{}.{}", n, z)
     }
 }
 
@@ -212,13 +219,13 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Dns { nameserver, domain, action } => match action {
-            DnsCmd::FindDcs { domain: d, nameserver: ns, json } => {
+            DnsCmd::FindDcs { domain: d, nameserver: ns, tcp, json } => {
                 let dom = d
                     .or(domain)
                     .ok_or_else(|| anyhow::anyhow!("--domain is required (or dns --domain)"))?;
                 let server = ns.or(nameserver);
                 println!("[*] searching domain controllers for {}", dom);
-                let dcs = discovery::find_dcs_with(&dom, server.as_deref()).await?;
+                let dcs = discovery::find_dcs_with(&dom, server.as_deref(), tcp).await?;
                 if json {
                     let list: Vec<serde_json::Value> = dcs
                         .iter()

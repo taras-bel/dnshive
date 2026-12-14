@@ -15,25 +15,42 @@ pub struct DcInfo {
     pub ips: Vec<String>,
 }
 
-fn resolver_with(nameserver: Option<&str>) -> anyhow::Result<TokioAsyncResolver> {
+fn resolver_with(nameserver: Option<&str>, tcp: bool) -> anyhow::Result<TokioAsyncResolver> {
     let mut opts = ResolverOpts::default();
-    opts.timeout = Duration::from_secs(5);
+    opts.timeout = Duration::from_secs(4);
     opts.attempts = 2;
-    if let Some(ns) = nameserver {
+    opts.try_tcp_on_error = true;
+    let (base, mut sys_opts) = if let Some(ns) = nameserver {
         let (host, port) = split_server(ns);
         let ip: IpAddr = host
             .parse()
             .map_err(|_| anyhow::anyhow!("--nameserver must be an IP address, got '{}'", host))?;
         let group = NameServerConfigGroup::from_ips_clear(&[ip], port, true);
-        let config = ResolverConfig::from_parts(None, Vec::new(), group);
-        return Ok(TokioAsyncResolver::tokio(config, opts));
-    }
-    let (config, mut sys_opts) = match hickory_resolver::system_conf::read_system_conf() {
-        Ok((c, o)) => (c, o),
-        Err(_) => (ResolverConfig::default(), ResolverOpts::default()),
+        (ResolverConfig::from_parts(None, Vec::new(), group), opts)
+    } else {
+        match hickory_resolver::system_conf::read_system_conf() {
+            Ok((c, o)) => (c, o),
+            Err(_) => (ResolverConfig::default(), ResolverOpts::default()),
+        }
     };
-    sys_opts.timeout = Duration::from_secs(5);
+    sys_opts.timeout = Duration::from_secs(4);
     sys_opts.attempts = 2;
+    sys_opts.try_tcp_on_error = true;
+    if !tcp {
+        return Ok(TokioAsyncResolver::tokio(base, sys_opts));
+    }
+    // Force TCP: rebuild the server list with TCP-only entries.
+    let mut group = NameServerConfigGroup::new();
+    for ns in base.name_servers() {
+        group.push(hickory_resolver::config::NameServerConfig {
+            socket_addr: ns.socket_addr,
+            protocol: hickory_resolver::config::Protocol::Tcp,
+            tls_dns_name: None,
+            trust_negative_responses: ns.trust_negative_responses,
+            bind_addr: None,
+        });
+    }
+    let config = ResolverConfig::from_parts(None, Vec::new(), group);
     Ok(TokioAsyncResolver::tokio(config, sys_opts))
 }
 
@@ -46,9 +63,13 @@ const DC_SRV_PREFIXES: &[&str] = &[
 ];
 
 /// Find domain controllers via the AD SRV records, optionally through a
-/// specific DNS server.
-pub async fn find_dcs_with(domain: &str, nameserver: Option<&str>) -> anyhow::Result<Vec<DcInfo>> {
-    let resolver = resolver_with(nameserver)?;
+/// specific DNS server and/or over TCP (for networks that block UDP/53).
+pub async fn find_dcs_with(
+    domain: &str,
+    nameserver: Option<&str>,
+    tcp: bool,
+) -> anyhow::Result<Vec<DcInfo>> {
+    let resolver = resolver_with(nameserver, tcp)?;
     let domain = domain.trim_end_matches('.');
     let mut seen: std::collections::BTreeMap<(String, u16), Vec<String>> =
         std::collections::BTreeMap::new();
@@ -90,7 +111,7 @@ pub async fn find_dcs_with(domain: &str, nameserver: Option<&str>) -> anyhow::Re
 }
 
 pub async fn find_dcs(domain: &str) -> anyhow::Result<Vec<DcInfo>> {
-    find_dcs_with(domain, None).await
+    find_dcs_with(domain, None, false).await
 }
 
 fn split_server(server: &str) -> (String, u16) {
